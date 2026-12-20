@@ -1,5 +1,15 @@
 # Best Android — Final Release Audit
 
+## GitHub publishing addendum — 2026-12-21
+
+- Local implementation commit: `fb8eb062c2ccfa9b7c5a48ed5f8391e25e8c20c5`
+- Branch: `master`
+- Push status: BLOCKED — no reusable GitHub credential was available.
+- GitHub Actions status: NOT RUN.
+- GitHub release status: NOT CREATED.
+- Direct APK download: NOT AVAILABLE.
+- Remote verification: GitHub API reports remote `master` at `32375eaabd8aace44f4647eeeb807ee3aad427a5`, not the local implementation commit.
+
 ## 2026-12-21 PocketFiles implementation addendum
 
 **Status:** DEBUG VALIDATION COMPLETE; DEVICE UI VERIFICATION NOT COMPLETE; NOT READY FOR PRODUCTION RELEASE

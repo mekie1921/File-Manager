@@ -1,5 +1,15 @@
 # PocketFiles Test Report
 
+## GitHub verification status — 2026-12-21
+
+- Local implementation commit: `fb8eb062c2ccfa9b7c5a48ed5f8391e25e8c20c5`
+- Branch: `master`
+- Push status: NOT COMPLETED — GitHub credentials were unavailable and browser OAuth authorization could not be completed.
+- Remote `master` status: The GitHub API still reports commit `32375eaabd8aace44f4647eeeb807ee3aad427a5`; the local implementation is not on the remote.
+- GitHub Actions: NOT RUN — the workflow is committed locally but is not present on remote `master`.
+- GitHub release: NOT CREATED.
+- APK download: NOT AVAILABLE from GitHub.
+
 ## 2026-12-21 implementation and verification
 
 | Check | Result | Evidence |

@@ -1,5 +1,14 @@
 # PocketFiles Release Readiness
 
+## GitHub publishing status — 2026-12-21
+
+- Local implementation commit: `fb8eb062c2ccfa9b7c5a48ed5f8391e25e8c20c5`
+- Branch: `master`
+- Push: BLOCKED by missing GitHub credentials.
+- GitHub Actions: BLOCKED until the implementation commit is pushed.
+- Testing release: NOT CREATED.
+- Release asset: The local debug APK was verified, but it is not uploaded to GitHub.
+
 ## 2026-12-21 update
 
 **Status:** NOT READY FOR RELEASE — remaining items require Android device/emulator verification and final release signing/policy review.
