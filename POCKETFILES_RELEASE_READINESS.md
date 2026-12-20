@@ -1,5 +1,15 @@
 # PocketFiles Release Readiness
 
+## GitHub publication status — 2026-12-21
+
+- Push: **COMPLETE** to `origin/master`.
+- Latest remote commit: `f90af6df36b62fc0233694a403462dce46d95ee5`.
+- GitHub Actions: Workflow is present and run `50692819045` remained queued without an artifact.
+- Testing release: **CREATED** as `v1.0.0-test`, marked as a pre-release.
+- APK asset: `app-debug.apk`, 147,498,226 bytes.
+- Release page: https://github.com/mekie1921/File-Manager/releases/tag/v1.0.0-test
+- Direct APK URL: https://github.com/mekie1921/File-Manager/releases/download/v1.0.0-test/app-debug.apk
+
 ## GitHub publishing status — 2026-12-21
 
 - Local implementation commit: `fb8eb062c2ccfa9b7c5a48ed5f8391e25e8c20c5`

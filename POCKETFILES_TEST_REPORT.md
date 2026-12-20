@@ -1,5 +1,22 @@
 # PocketFiles Test Report
 
+## GitHub release verification — 2026-12-21
+
+- Branch: `master`
+- Remote latest commit: `f90af6df36b62fc0233694a403462dce46d95ee5`
+- Remote push: **PASS**
+- GitHub Actions workflow: Workflow runs `50692445084`, `50692594453`, and `50692819045` were monitored.
+  - `50692445084` failed during Android SDK setup because obsolete package `tools` was requested.
+  - `50692594453` failed at `npm ci` because of lockfile drift and Node 20.
+  - `50692819045` remained queued and had not started a job or produced an artifact.
+- Release: **PASS** — `v1.0.0-test` is a pre-release.
+- APK asset: `app-debug.apk`
+- APK size: 147,498,226 bytes
+- APK SHA-256: `8622FDDF12F9192808A42A3282576E0F83375193F1042791C19762D28F163E1A`
+- Release page: https://github.com/mekie1921/File-Manager/releases/tag/v1.0.0-test
+- Direct APK URL: https://github.com/mekie1921/File-Manager/releases/download/v1.0.0-test/app-debug.apk
+- Direct download verification: HTTP 200, 147,498,226 bytes.
+
 ## GitHub verification status — 2026-12-21
 
 - Local implementation commit: `fb8eb062c2ccfa9b7c5a48ed5f8391e25e8c20c5`

@@ -1,5 +1,17 @@
 # Best Android — Final Release Audit
 
+## GitHub publication addendum — 2026-12-21
+
+- `origin/master` latest commit: `f90af6df36b62fc0233694a403462dce46d95ee5`
+- Push: Verified.
+- Pre-release: https://github.com/mekie1921/File-Manager/releases/tag/v1.0.0-test
+- APK asset: `app-debug.apk`
+- APK size: 147,498,226 bytes
+- APK SHA-256: `8622FDDF12F9192808A42A3282576E0F83375193F1042791C19762D28F163E1A`
+- Direct download: https://github.com/mekie1921/File-Manager/releases/download/v1.0.0-test/app-debug.apk
+- Direct download verification: HTTP 200.
+- Workflow: `.github/workflows/android-testing.yml` is pushed. Run `50692819045` remained queued and produced no artifact.
+
 ## GitHub publishing addendum — 2026-12-21
 
 - Local implementation commit: `fb8eb062c2ccfa9b7c5a48ed5f8391e25e8c20c5`
