@@ -72,3 +72,135 @@ export function parentBreadcrumbs(stack, uri) {
   const uriIndex = stack.findIndex((entry) => entry.uri === uri);
   return uriIndex < 0 ? stack : stack.slice(0, uriIndex + 1);
 }
+
+export function nextAuthorizedAvailableName(name, entries) {
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.trim() === '.' ||
+    name.trim() === '..' ||
+    /[\\/]/.test(name) ||
+    /[\u0000-\u001f]/.test(name)
+  ) {
+    throw new Error('Enter a valid name without path separators or control characters.');
+  }
+  const validName = name.trim();
+  const existingNames = new Set(entries.map((entry) => entry.name));
+  if (!existingNames.has(validName)) return validName;
+  const dotIndex = validName.lastIndexOf('.');
+  const baseName = dotIndex > 0 ? validName.slice(0, dotIndex) : validName;
+  const extension = dotIndex > 0 ? validName.slice(dotIndex) : '';
+  for (let index = 1; index < 10000; index += 1) {
+    const candidate = `${baseName} (${index})${extension}`;
+    if (!existingNames.has(candidate)) return candidate;
+  }
+  throw new Error('Could not allocate a unique destination name.');
+}
+
+export async function copyAuthorizedFile(
+  File,
+  Directory,
+  source,
+  destinationDirectoryUri,
+  entries
+) {
+  const name = nextAuthorizedAvailableName(source.name, entries);
+  const destination = new File(new Directory(destinationDirectoryUri), name);
+  await new File(source.uri).copy(destination);
+  const destinationInfo = destination.info();
+  if (!destinationInfo.exists) {
+    throw new Error('The authorized-folder copy could not be verified.');
+  }
+  return { uri: destination.uri, name };
+}
+
+export async function copyAppFolderToAuthorizedFolder(
+  fs,
+  File,
+  Directory,
+  storageAccessFramework,
+  sourceUri,
+  destinationDirectoryUri,
+  entries
+) {
+  const sourceInfo = await fs.getInfoAsync(sourceUri);
+  if (!sourceInfo.exists || !sourceInfo.isDirectory) {
+    throw new Error('The source folder is no longer available.');
+  }
+  const sourceName = sourceUri.endsWith('/')
+    ? sourceUri.slice(0, -1).split('/').at(-1)
+    : sourceUri.split('/').at(-1);
+  const name = nextAuthorizedAvailableName(sourceName, entries);
+  const destinationDirectoryUriResolved =
+    await storageAccessFramework.makeDirectoryAsync(destinationDirectoryUri, name);
+  const destinationDirectory = new Directory(destinationDirectoryUriResolved);
+  const sourceDirectory = sourceUri.endsWith('/') ? sourceUri : `${sourceUri}/`;
+  const copyDirectory = async (directoryUri, targetDirectoryUri) => {
+    const names = await fs.readDirectoryAsync(directoryUri);
+    for (const childName of names) {
+      const childUri = `${directoryUri.endsWith('/') ? directoryUri : `${directoryUri}/`}${childName}`;
+      const childInfo = await fs.getInfoAsync(childUri);
+      if (!childInfo.exists) continue;
+      if (childInfo.isDirectory) {
+        const childDirectoryUriResolved =
+          await storageAccessFramework.makeDirectoryAsync(targetDirectoryUri, childName);
+        const childDirectory = new Directory(childDirectoryUriResolved);
+        await copyDirectory(`${childUri}/`, childDirectory.uri);
+      } else {
+        const sourceFile = new File(childUri);
+        const destinationFile = new File(new Directory(targetDirectoryUri), childName);
+        await sourceFile.copy(destinationFile);
+        if (!destinationFile.info().exists) {
+          throw new Error(`The authorized-folder copy could not verify "${childName}".`);
+        }
+      }
+    }
+  };
+  await copyDirectory(sourceDirectory, destinationDirectory.uri);
+  if (!destinationDirectory.info().exists) {
+    throw new Error('The authorized-folder folder copy could not be verified.');
+  }
+  return { uri: destinationDirectory.uri, name };
+}
+
+export async function copyAuthorizedFolderToApp(
+  fs,
+  File,
+  Directory,
+  sourceUri,
+  destinationDirectoryUri,
+  entries
+) {
+  const sourceDirectory = new Directory(sourceUri);
+  if (!sourceDirectory.exists) {
+    throw new Error('The authorized source folder is no longer available.');
+  }
+  const name = entries.some((entry) => entry.name === sourceDirectory.name)
+    ? `${sourceDirectory.name} (copy)`
+    : sourceDirectory.name;
+  const destinationUri = `${destinationDirectoryUri.endsWith('/') ? destinationDirectoryUri : `${destinationDirectoryUri}/`}${name}`;
+  await fs.makeDirectoryAsync(destinationUri, { intermediates: true });
+  const copyDirectory = async (directory, targetUri) => {
+    for (const item of directory.list()) {
+      if (item instanceof Directory) {
+        const childTarget = `${targetUri.endsWith('/') ? targetUri : `${targetUri}/`}${item.name}`;
+        await fs.makeDirectoryAsync(childTarget, { intermediates: true });
+        await copyDirectory(item, childTarget);
+      } else {
+        const bytes = await item.bytes();
+        const destinationFile = new File(targetUri, item.name);
+        destinationFile.create();
+        destinationFile.write(bytes);
+        if (!destinationFile.exists) {
+          throw new Error(`The app copy could not verify "${item.name}".`);
+        }
+      }
+    }
+  };
+  await copyDirectory(sourceDirectory, destinationUri);
+  const destinationInfo = await fs.getInfoAsync(destinationUri);
+  if (!destinationInfo.exists) {
+    throw new Error('The app folder copy could not be verified.');
+  }
+  return destinationUri;
+}

@@ -144,6 +144,119 @@ export async function renameLocalItem(fs, item, directoryUri, requestedName) {
   return destination;
 }
 
+export function splitFileName(name) {
+  const value = requireValidItemName(name);
+  const dotIndex = value.lastIndexOf('.');
+  if (dotIndex <= 0) return { baseName: value, extension: '' };
+  return { baseName: value.slice(0, dotIndex), extension: value.slice(dotIndex) };
+}
+
+export function nextAvailableName(name, entries) {
+  const validName = requireValidItemName(name);
+  const existingNames = new Set(entries.map((entry) => entry.name));
+  if (!existingNames.has(validName)) return validName;
+  const { baseName, extension } = splitFileName(validName);
+  for (let index = 1; index < 10000; index += 1) {
+    const candidate = `${baseName} (${index})${extension}`;
+    if (!existingNames.has(candidate)) return candidate;
+  }
+  throw new Error('Could not allocate a unique destination name.');
+}
+
+export function formatLocalFileDetails(item) {
+  if (!item || typeof item.name !== 'string') {
+    throw new Error('File details are unavailable.');
+  }
+  const dotIndex = item.name.lastIndexOf('.');
+  const extension = !item.isDirectory && dotIndex > 0
+    ? item.name.slice(dotIndex + 1).toLowerCase()
+    : '';
+  return {
+    name: item.name,
+    type: item.isDirectory ? 'Folder' : extension ? extension.toUpperCase() : 'File',
+    size: item.isDirectory ? null : Number(item.size) || 0,
+    location: item.uri,
+    modifiedAt: Number(item.modifiedAt) || null,
+  };
+}
+
+async function copyLocalDirectory(fs, sourceUri, destinationUri) {
+  await fs.makeDirectoryAsync(destinationUri, { intermediates: true });
+  const sourceDirectory = sourceUri.endsWith('/') ? sourceUri : `${sourceUri}/`;
+  const destinationDirectory = destinationUri.endsWith('/') ? destinationUri : `${destinationUri}/`;
+  const names = await fs.readDirectoryAsync(sourceDirectory);
+  for (const name of names) {
+    const source = `${sourceDirectory}${name}`;
+    const destination = `${destinationDirectory}${name}`;
+    const info = await fs.getInfoAsync(source);
+    if (!info.exists) continue;
+    if (info.isDirectory) {
+      await copyLocalDirectory(fs, source, destination);
+    } else {
+      await fs.copyAsync({ from: source, to: destination });
+    }
+  }
+}
+
+function normalizedDirectoryUri(uri) {
+  return uri.endsWith('/') ? uri.slice(0, -1) : uri;
+}
+
+function assertSafeLocalDestination(item, destinationDirectoryUri) {
+  if (!item?.isDirectory && !item?.uri?.endsWith('/')) return;
+  const sourceUri = normalizedDirectoryUri(item.uri);
+  const destinationUri = normalizedDirectoryUri(destinationDirectoryUri);
+  if (
+    destinationUri === sourceUri ||
+    destinationUri.startsWith(`${sourceUri}/`)
+  ) {
+    throw new Error('A folder cannot be copied or moved into itself or one of its descendants.');
+  }
+}
+
+export async function copyLocalItem(fs, item, destinationDirectoryUri, entries) {
+  if (!item?.uri || typeof item.name !== 'string') {
+    throw new Error('The selected item is no longer available.');
+  }
+  assertSafeLocalDestination(item, destinationDirectoryUri);
+  const name = nextAvailableName(item.name, entries);
+  const destination = childUri(destinationDirectoryUri, name);
+  const sourceInfo = await fs.getInfoAsync(item.uri);
+  if (!sourceInfo.exists) throw new Error(`"${item.name}" is no longer available.`);
+  if (item.isDirectory || sourceInfo.isDirectory) {
+    await copyLocalDirectory(fs, item.uri, destination);
+  } else {
+    await fs.copyAsync({ from: item.uri, to: destination });
+  }
+  const destinationInfo = await fs.getInfoAsync(destination);
+  if (!destinationInfo.exists) throw new Error('The destination copy could not be verified.');
+  return destination;
+}
+
+export async function moveLocalItem(fs, item, destinationDirectoryUri, entries) {
+  if (!item?.uri || typeof item.name !== 'string') {
+    throw new Error('The selected item is no longer available.');
+  }
+  assertSafeLocalDestination(item, destinationDirectoryUri);
+  const name = nextAvailableName(item.name, entries);
+  const destination = childUri(destinationDirectoryUri, name);
+  const sourceInfo = await fs.getInfoAsync(item.uri);
+  if (!sourceInfo.exists) throw new Error(`"${item.name}" is no longer available.`);
+  if (item.isDirectory || sourceInfo.isDirectory) {
+    await copyLocalDirectory(fs, item.uri, destination);
+  } else {
+    await fs.copyAsync({ from: item.uri, to: destination });
+  }
+  const destinationInfo = await fs.getInfoAsync(destination);
+  if (!destinationInfo.exists) throw new Error('The destination copy could not be verified.');
+  await fs.deleteAsync(item.uri, { idempotent: true });
+  const sourceAfterDelete = await fs.getInfoAsync(item.uri);
+  if (sourceAfterDelete.exists) {
+    throw new Error('The source could not be removed after its destination was confirmed.');
+  }
+  return destination;
+}
+
 export async function openWithCompatibleApp(contentUri, mimeType, startActivityAsync) {
   if (typeof contentUri !== 'string' || !contentUri.startsWith('content://')) {
     throw new Error('Android file opening requires a readable content URI.');

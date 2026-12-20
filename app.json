@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Best",
+    "name": "PocketFiles",
     "slug": "PocketFiles",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -26,10 +26,14 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Allow Best to use Face ID to unlock the app."
+          "faceIDPermission": "Allow PocketFiles to use Face ID to unlock the app."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-image",
+      "expo-video",
+      "expo-audio",
+      "expo-asset"
     ],
     "extra": {
       "eas": {

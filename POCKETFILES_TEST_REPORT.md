@@ -1,0 +1,93 @@
+# PocketFiles Test Report
+
+## 2026-12-21 implementation and verification
+
+| Check | Result | Evidence |
+|---|---|---|
+| `npm.cmd run lint` | PASS | Exit code 0; no lint warnings in final run |
+| `npm.cmd run test` | PASS | 108 tests passed, 0 failed |
+| `npm.cmd run check` | PASS | Lint passed and 108 tests passed |
+| `npx.cmd expo-doctor` | PASS | 21/21 checks passed |
+| Android package/display name | PASS | `com.pocketfiles.app`; native app name `PocketFiles` |
+| Debug APK build | PASS | JDK 17, Android SDK 36; Gradle `BUILD SUCCESSFUL` |
+| Emulator/device install launch | NOT VERIFIED | `adb devices -l` reported no connected devices/emulators |
+
+### Changes covered
+
+- Simplified the Home page to Internal Storage, Authorized Folder where available, category/file groups, and Recent files.
+- Removed the promotional cloud card, decorative storage dashboard/statistics, and promotional quick-access widgets from Home.
+- Added clipboard Copy and Cut/Move plus a destination-folder Paste workflow for app storage.
+- Preserved folder/file browsing, search, sorting, selection, sharing, document viewing, image/video/audio viewers, provider folders, cloud controls, and Recycle Bin flows.
+- Reduced audio/video close behavior to hook-managed cleanup and guarded play, pause, seek, and listener operations. No explicit pause is issued from player unmount cleanup.
+- Added static tests covering the simplified Home and hook-managed player cleanup behavior.
+
+### Not verified on a connected Android target
+
+- APK installation and launch
+- Touch navigation through the physical UI
+- Image/video/audio playback with actual media files
+- TXT/PDF/DOCX open behavior
+- Copy/Move/Paste on-device
+- Recycle Bin restore/permanent-delete on-device
+- SAF folder-picker prompts and provider operations
+
+**Test date:** 2026-11-29
+**Allowed statuses:** PASS, FAIL, BLOCKED, NOT TESTED
+
+| Test | Result | Evidence | Notes |
+|---|---|---|---|
+| Automated project tests | PASS | `npm run test`: 96 tests passed, 0 failed | 12 project test files included; backup copies excluded |
+| Lint | PASS | `npm run lint` exited successfully | Expo lint wrapper passed |
+| Combined check | PASS | `npm run check` passed lint and 96 tests | Repeatable project command |
+| Test coverage | PASS | `npm run test:coverage` passed 96 tests | Approximately 89.64% line coverage |
+| Git checkpoint | PASS | Branch `audit-checkpoint-20261129` and external bundle/patch created | Existing untracked files were preserved |
+| Emulator connectivity | PASS | `emulator-5554` appeared as `device` | API 37/SDK emulator |
+| Native package launch | PASS | `com.pocketfiles.app/.MainActivity` resumed successfully | Live native app launched |
+| Application startup | PASS | Home UI rendered after security-settings loading | Updated PocketFiles branding visible |
+| Metro connection | PASS | Native app reported `isMetroRunning(): true` | Temporary Metro server stopped after testing |
+| Search | PASS | Entering `test` changed to Files and showed “No matching files” | Live emulator interaction passed |
+| Home screen | PASS | Storage card and category cards rendered | Screenshot captured |
+| Files screen | PASS | App storage, folder controls, and empty state rendered | Live emulator interaction |
+| Cloud tab | NOT TESTED | Bottom-tab automation did not visibly switch screens | Coordinate behavior was inconclusive; no cloud account was used |
+| Trash tab | NOT TESTED | Bottom-tab automation did not visibly switch screens | No trash data was available |
+| Settings tab | NOT TESTED | Bottom-tab automation did not visibly switch screens | Unit app-security tests passed |
+| Import | NOT TESTED | Import action was tapped but picker result was inconclusive | Requires live DocumentPicker/system-file interaction |
+| Folder creation | NOT TESTED | No source bug reproduced; unit tests passed | Requires user interaction |
+| Rename | NOT TESTED | No live file was available | Unit tests passed |
+| Delete/recycle bin | NOT TESTED | No live files were available | Unit tests passed |
+| Restore/recycle bin | NOT TESTED | No live trash entries were available | Unit tests passed |
+| Authentication/login/signup | BLOCKED | No login/signup UI exists | App implements app lock and anonymous Supabase only |
+| Password/pattern app lock | PASS | App-security unit suite: 13 tests passed | Emulator setup screen was not manually exercised |
+| Biometric app lock | NOT TESTED | Emulator biometric policy/device enrollment was not verified | Unit tests cover configuration behavior |
+| Cloud Supabase connection | BLOCKED | Live project configuration and migration state were not verified | No secret values were accessed |
+| Supabase RLS live behavior | BLOCKED | No live database or Storage test project was used | SQL static tests passed |
+| Android permissions | NOT TESTED | Manifest source inspected | Live permission prompts and provider behavior were not fully exercised |
+| SAF authorized folder | NOT TESTED | No folder-picker interaction was performed | Unit provider helpers passed |
+| File sharing | NOT TESTED | No live file was available | Unit sharing queue passed |
+| Image preview | NOT TESTED | No supported image was available | Unit logic passed |
+| UI responsiveness | PASS | Screens rendered at emulator resolution | Bottom navigation automation remains inconclusive |
+| Dark/light theme | NOT TESTED | Source implementation inspected | Visual toggle not exercised |
+| Error handling | PASS | Unit tests cover failure/rollback paths | Live provider/network failures remain untested |
+| Application stability | PASS | App launched and reached the live Home UI | Emulator showed a system UI warning outside the app |
+| Crash/log review | PASS | No confirmed PocketFiles JavaScript crash or `FATAL EXCEPTION` found | Metro disconnect warnings and emulator system logs were present |
+| Performance | NOT TESTED | No long-folder or large-file benchmark run | 50 MB cloud limit and recursive listing need device testing |
+
+## Test Evidence
+
+Screenshots and UI artifacts were saved outside the repository in the Copilot session files:
+
+- Live Home
+- Security startup loading
+- Security startup resolved
+- Files screen
+- Search no-match state
+- Cloud navigation attempt
+- Import action attempt
+
+## Known Emulator Limitations
+
+- The first run showed an Android “System UI isn’t responding” dialog.
+- The app initially attempted to use a missing Metro connection.
+- Starting `expo start --android` opened Expo Go while PocketFiles remained a native task.
+- Bringing the native app to the foreground connected it to Metro successfully.
+- Bottom-tab automation was inconclusive and should be retested with visible test coordinates or UI automation.

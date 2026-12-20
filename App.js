@@ -25,12 +25,12 @@ import * as SecureStore from 'expo-secure-store';
 import {
   loadTrashEntries,
   moveItemsToTrash,
-  moveToTrash,
   permanentlyDelete,
   restoreFromTrash,
 } from './localFileOperations';
 import {
   copyFileIntoAuthorizedFolder,
+  copyAuthorizedFile,
   createAuthorizedFolder,
   deleteAuthorizedItem,
   listAuthorizedDirectory,
@@ -67,15 +67,23 @@ import {
 } from './fileCollections.js';
 import {
   appDirectoryBreadcrumbs,
+  copyLocalItem,
   createLocalFolder,
+  formatLocalFileDetails,
   importLocalFile,
   listLocalFilesRecursively,
   matchesSearch,
+  moveLocalItem,
   parentDirectoryUri,
   renameLocalItem,
   sortEntries,
   visibleSelectedItems,
 } from './fileManagerOperations.js';
+import ImageViewer from './ImageViewer';
+import VideoPlayerScreen from './VideoPlayerScreen';
+import AudioPlayerScreen from './AudioPlayerScreen';
+import TextDocumentViewer from './TextDocumentViewer';
+import { detectMediaType, getMimeFromName } from './mediaSupport';
 
 const DOCUMENT_ROOT = FileSystem.documentDirectory || FileSystem.cacheDirectory || 'file://app-storage/';
 const APP_STORAGE = `${DOCUMENT_ROOT}PocketFiles/`;
@@ -84,7 +92,7 @@ const TRASH_INDEX = `${TRASH_ROOT}index.json`;
 const COLLECTION_METADATA = `${APP_STORAGE}.pocketfiles-collections.json`;
 const AUTHORIZED_FOLDER_RECORD = `${DOCUMENT_ROOT}pocketfiles-authorized-folder.json`;
 let shareCacheFileSequence = 0;
-const PREVIEWABLE_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png']);
+const PREVIEWABLE_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
 const APP_ICON = require('./assets/M App Icon.png');
 const SECURITY_CREDENTIAL_OPTIONS = [
   { type: 'password', label: 'Password', details: 'Use a private password with at least 8 characters.' },
@@ -279,6 +287,12 @@ export default function App() {
   const [viewMode, setViewMode] = useState('list');
   const [selectedIds, setSelectedIds] = useState([]);
   const [selectedTrashIds, setSelectedTrashIds] = useState([]);
+  const [clipboardItems, setClipboardItems] = useState([]);
+  const [clipboardMode, setClipboardMode] = useState(null);
+  const [detailsTarget, setDetailsTarget] = useState(null);
+  const [fileOperationBusy, setFileOperationBusy] = useState(false);
+  const [mediaTarget, setMediaTarget] = useState(null);
+  const [textDocumentTarget, setTextDocumentTarget] = useState(null);
   const [categoryFilter, setCategoryFilter] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -686,7 +700,7 @@ export default function App() {
     setSecurityBusy(true);
     setSecurityMessage('');
     try {
-      await authenticateBiometric('Unlock PocketFiles');
+      await authenticateBiometric('Unlock Files');
       setIsLocked(false);
     } catch (error) {
       setSecurityMessage(error?.message || 'Biometric authentication failed.');
@@ -739,11 +753,6 @@ export default function App() {
     return sortEntries(filtered, sortMode);
   }, [categoryFilter, collectionMetadata, entries, search, selectedCollection, sortMode]);
 
-  const recentFiles = useMemo(() => {
-    return [...allLocalFiles]
-      .sort((a, b) => (b.modifiedAt || 0) - (a.modifiedAt || 0))
-      .slice(0, 6);
-  }, [allLocalFiles]);
   const visibleRecentFiles = useMemo(
     () =>
       allLocalFiles
@@ -759,14 +768,6 @@ export default function App() {
       count: allLocalFiles.filter((file) => fileCategoryKey(file) === category.key).length,
     }));
   }, [allLocalFiles]);
-  const totalAppFileUsage = useMemo(
-    () => allLocalFiles.reduce(
-      (total, file) => total + (Number.isFinite(file.size) ? file.size : 0),
-      0
-    ),
-    [allLocalFiles]
-  );
-
   const visibleCategories = useMemo(
     () => CATEGORY_CONFIG.filter((category) => matchesSearch(category.label, search)),
     [search]
@@ -932,7 +933,7 @@ export default function App() {
         await loadStorageInfo();
         await readDirectory(currentPath || APP_STORAGE);
       } catch (loadError) {
-        const message = loadError?.message || 'Best could not load local storage.';
+        const message = loadError?.message || 'Files could not load local storage.';
         setError(message);
         setTrashError(message);
       }
@@ -1005,8 +1006,20 @@ export default function App() {
         setPromptTarget(null);
         return true;
       }
+      if (mediaTarget) {
+        setMediaTarget(null);
+        return true;
+      }
+      if (textDocumentTarget) {
+        setTextDocumentTarget(null);
+        return true;
+      }
       if (imagePreview) {
         setImagePreview(null);
+        return true;
+      }
+      if (detailsTarget) {
+        setDetailsTarget(null);
         return true;
       }
       if (collectionEditorCategory) {
@@ -1042,23 +1055,23 @@ export default function App() {
     authorizedPathStack.length,
     collectionEditorCategory,
     currentPath,
+    detailsTarget,
     imagePreview,
     isLocked,
+    mediaTarget,
     promptTarget,
     securitySetupStep,
     selectedIds.length,
+    textDocumentTarget,
     goBack,
   ]);
 
   function openAppStorage() {
+    setActiveTab('browse');
     setActiveStorage('app');
     setCategoryFilter(null);
     setSelectedCollection(null);
     navigateDirectory(APP_STORAGE);
-  }
-
-  function openRecycleBin() {
-    setActiveTab('trash');
   }
 
   function openAuthorizedFolder() {
@@ -1067,7 +1080,7 @@ export default function App() {
       return;
     }
     if (!authorizedFolder) {
-      Alert.alert('Select a folder', 'Choose a folder using Android’s system folder picker to grant Best access.');
+      Alert.alert('Select a folder', 'Choose a folder using Android’s system folder picker to grant Files access.');
       return;
     }
     const rootEntry = { uri: authorizedFolder.uri, name: authorizedFolder.name };
@@ -1116,7 +1129,7 @@ export default function App() {
       } catch (saveError) {
         Alert.alert(
           'Folder selected for this session',
-          `Access was granted, but Best could not remember this folder for the next launch: ${
+          `Access was granted, but Files could not remember this folder for the next launch: ${
             saveError?.message || 'storage error'
           }`
         );
@@ -1294,8 +1307,12 @@ export default function App() {
   }
 
   function previewImage(item) {
-    setImagePreviewError('');
-    setImagePreview(item);
+    const imageItems = entries.filter((entry) => detectMediaType(entry) === 'image');
+    setMediaTarget({
+      type: 'image',
+      item,
+      items: imageItems.length ? imageItems : [item],
+    });
   }
 
   async function toggleCollectionForSelection(collection) {
@@ -1327,83 +1344,124 @@ export default function App() {
 
   }
 
-  async function handleDelete(item) {
-    const ifTrash = item.isTrashEntry;
-    if (activeStorage === 'authorized' && !ifTrash) {
+  function openItemDetails(item) {
+    setDetailsTarget(
+      activeStorage === 'authorized'
+        ? {
+            name: item.name,
+            type: item.isDirectory ? 'Folder' : item.mimeType || item.type || 'File',
+            size: item.isDirectory ? null : item.size,
+            location: item.uri,
+            modifiedAt: item.modifiedAt,
+          }
+        : formatLocalFileDetails(item)
+    );
+  }
+
+  async function copySelectedItems() {
+    const selectedEntries = selectedCurrentEntries;
+    if (!selectedEntries.length || fileOperationBusy) return;
+    if (activeStorage === 'authorized') {
+      setFileOperationBusy(true);
+      try {
+        const outcomes = [];
+        for (const item of selectedEntries) {
+          try {
+            if (item.isDirectory) {
+              throw new Error('Folder copying through this document provider is not supported in this version.');
+            }
+            await copyAuthorizedFile(ExpoFile, ExpoDirectory, item, currentPath, entries);
+            outcomes.push({ item, error: null });
+          } catch (copyError) {
+            outcomes.push({ item, error: copyError?.message || 'Copy failed.' });
+          }
+        }
+        await readDirectory(currentPath);
+        setSelectedIds([]);
+        const failures = outcomes.filter((outcome) => outcome.error);
+        if (failures.length) {
+          Alert.alert(
+            'Some items could not be copied',
+            failures.slice(0, 4).map(({ item, error }) => `${item.name}: ${error}`).join('\n')
+          );
+        } else {
+          Alert.alert('Copied', `${outcomes.length} item(s) were copied safely.`);
+        }
+      } finally {
+        setFileOperationBusy(false);
+      }
+      return;
+    }
+    setClipboardItems(selectedEntries);
+    setClipboardMode('copy');
+    setSelectedIds([]);
+    Alert.alert(
+      'Items copied',
+      `${selectedEntries.length} item(s) copied to the clipboard. Navigate to the destination folder and choose Paste.`
+    );
+  }
+
+  async function moveSelectedItems() {
+    const selectedEntries = selectedCurrentEntries;
+    if (!selectedEntries.length || fileOperationBusy) return;
+    if (activeStorage === 'authorized') {
       Alert.alert(
-        'Permanently delete from authorized folder?',
-        `"${item.name}" will be deleted using the selected document provider. It will not go to Best’s recycle bin.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Delete permanently',
-            style: 'destructive',
-            onPress: async () => {
-              try {
-                await deleteAuthorizedItem(FileSystem.StorageAccessFramework, item);
-                await readDirectory(currentPath);
-                Alert.alert('Deleted', `"${item.name}" was deleted by the document provider.`);
-              } catch (deleteError) {
-                Alert.alert(
-                  'Delete failed',
-                  deleteError?.message || `The provider could not delete "${item.name}".`
-                );
-              }
-            },
-          },
-        ]
+        'Move unavailable',
+        'Moving items in a document-provider folder is not exposed by this Android provider safely. Copy the item first, then remove the source from the provider if it supports deletion.'
       );
       return;
     }
-    const actionLabel = ifTrash ? 'Delete permanently' : 'Move to Trash';
-    Alert.alert('Confirm', `Do you want to ${actionLabel.toLowerCase()}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: actionLabel,
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            const result = ifTrash
-              ? await permanentlyDelete(FileSystem, item.id, TRASH_INDEX, TRASH_ROOT)
-              : await moveToTrash(FileSystem, item, TRASH_INDEX, TRASH_ROOT);
-            const collectionWarning =
-              ifTrash && result.entry?.originalUri
-                ? await pruneCollectionMetadata([result.entry.originalUri])
-                : '';
-            const refreshError = await refreshTrashAfterOperation();
-            if (ifTrash) {
-              const messages = [result.warning, refreshError, collectionWarning].filter(Boolean);
-              Alert.alert(
-                'Deleted',
-                `"${item.name}" was permanently deleted.${messages.length ? `\n\n${messages.join('\n')}` : ''}`
-              );
-            } else if (result.warning) {
-              Alert.alert('Moved to Recycle Bin', result.warning);
-            } else if (refreshError) {
-              Alert.alert('Moved to Recycle Bin', `The file was moved, but the recycle bin could not refresh: ${refreshError}`);
-            }
-            if (!ifTrash) await readDirectory(currentPath);
-          } catch (error) {
-            Alert.alert(ifTrash ? 'Permanent deletion failed' : 'Delete failed', error.message || `Could not process "${item.name}".`);
-          }
-        },
-      },
-    ]);
+    setClipboardItems(selectedEntries);
+    setClipboardMode('move');
+    setSelectedIds([]);
+    Alert.alert(
+      'Items cut',
+      `${selectedEntries.length} item(s) cut. Navigate to the destination folder and choose Paste.`
+    );
   }
 
-  async function restoreTrashEntry(entry) {
+  async function pasteClipboardItems() {
+    if (!clipboardItems.length || fileOperationBusy || activeStorage !== 'app') return;
+    setFileOperationBusy(true);
     try {
-      const result = await restoreFromTrash(FileSystem, entry.id, TRASH_INDEX, TRASH_ROOT);
-      const refreshError = await refreshTrashAfterOperation();
+      const outcomes = [];
+      for (const item of clipboardItems) {
+        try {
+          if (clipboardMode === 'move') {
+            const sourceDirectory = normalizePath(item.path || '');
+            const destinationDirectory = normalizePath(currentPath);
+            if (sourceDirectory && sourceDirectory === destinationDirectory) {
+              throw new Error('The selected item is already in this folder.');
+            }
+            await moveLocalItem(FileSystem, item, currentPath, entries);
+          } else {
+            await copyLocalItem(FileSystem, item, currentPath, entries);
+          }
+          outcomes.push({ item, error: null });
+        } catch (operationError) {
+          outcomes.push({ item, error: operationError?.message || 'Operation failed.' });
+        }
+      }
       await readDirectory(currentPath);
-      Alert.alert(
-        'Restored',
-        `"${entry.name}" was restored to its original location.${
-          result.warning || refreshError ? `\n\n${[result.warning, refreshError].filter(Boolean).join('\n')}` : ''
-        }`
-      );
-    } catch (error) {
-      Alert.alert('Restore failed', error.message || 'Could not restore the item.');
+      const failures = outcomes.filter((outcome) => outcome.error);
+      if (failures.length) {
+        Alert.alert(
+          `Some items could not be ${clipboardMode === 'move' ? 'moved' : 'copied'}`,
+          failures
+            .slice(0, 4)
+            .map(({ item, error }) => `${item.name}: ${error}`)
+            .join('\n')
+        );
+      } else {
+        setClipboardItems([]);
+        setClipboardMode(null);
+        Alert.alert(
+          clipboardMode === 'move' ? 'Moved' : 'Copied',
+          `${outcomes.length} item(s) were ${clipboardMode === 'move' ? 'moved' : 'copied'} safely.`
+        );
+      }
+    } finally {
+      setFileOperationBusy(false);
     }
   }
 
@@ -1413,7 +1471,7 @@ export default function App() {
     if (activeStorage === 'authorized') {
       Alert.alert(
         'Permanently delete selected items?',
-        `${selectedEntries.length} item(s) will be deleted by the selected document provider and will not go to Best’s recycle bin.`,
+        `${selectedEntries.length} item(s) will be deleted by the selected document provider and will not go to Files’s recycle bin.`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -1486,6 +1544,18 @@ export default function App() {
     ]);
   }
 
+  async function openFileExternally(item) {
+    if (Platform.OS !== 'android') {
+      await shareFile(item, `Share ${item.name}`);
+      return;
+    }
+    const file = new ExpoFile(item.uri);
+    await openAndroidFile(
+      file.contentUri,
+      item.mimeType || getMimeFromName(item.name) || file.type
+    );
+  }
+
   async function handleOpenFile(item) {
     if (item.isDirectory) {
       if (activeStorage === 'authorized') {
@@ -1502,12 +1572,21 @@ export default function App() {
         Alert.alert('File opening unavailable', 'The web preview cannot open local files. Use the Android app to open this file with a compatible app.');
         return;
       }
-      if (Platform.OS === 'android') {
-        const file = new ExpoFile(item.uri);
-        await openAndroidFile(file.contentUri, item.mimeType || file.type);
+      const mediaType = detectMediaType(item);
+      if (mediaType === 'image') {
+        const imageItems = entries.filter((entry) => detectMediaType(entry) === 'image');
+        setMediaTarget({ type: 'image', item, items: imageItems.length ? imageItems : [item] });
         return;
       }
-      await shareFile(item, `Share ${item.name}`);
+      if (mediaType === 'video' || mediaType === 'audio') {
+        setMediaTarget({ type: mediaType, item, items: entries });
+        return;
+      }
+      if (mediaType === 'text') {
+        setTextDocumentTarget(item);
+        return;
+      }
+      await openFileExternally(item);
     } catch (error) {
       if (Platform.OS === 'android') {
         Alert.alert(
@@ -1831,15 +1910,6 @@ export default function App() {
           >
             <Text style={[styles.actionGlyph, { color: theme.text }]}>{activeStorage === 'authorized' ? '—' : 'R'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={`${activeStorage === 'authorized' ? 'Delete' : 'Move to recycle bin'} ${item.name}`}
-            hitSlop={4}
-            onPress={() => handleDelete(item)}
-            style={[styles.smallAction, { backgroundColor: theme.dangerSoft }]}
-          >
-            <Text style={[styles.actionGlyph, { color: theme.danger }]}>D</Text>
-          </TouchableOpacity>
         </View>
       </TouchableOpacity>
     );
@@ -1854,7 +1924,7 @@ export default function App() {
             <Image source={APP_ICON} resizeMode="cover" style={styles.brandMarkImage} />
           </View>
           <Text style={[styles.appTitle, styles.securityTitle, { color: theme.text }]}>
-            {securityLoadError ? 'Security settings unavailable' : 'PocketFiles'}
+            {securityLoadError ? 'Security settings unavailable' : 'Files'}
           </Text>
           <Text style={[styles.bodyCopy, styles.securityCopy, { color: theme.muted }]}>
             {securityLoadError || 'Checking your app security settings…'}
@@ -1886,7 +1956,7 @@ export default function App() {
             <Image source={APP_ICON} resizeMode="cover" style={styles.brandMarkImage} />
           </View>
           <Text style={[styles.appTitle, styles.securityTitle, { color: theme.text }]}>
-            PocketFiles is locked
+            Files is locked
           </Text>
           <Text style={[styles.bodyCopy, styles.securityCopy, { color: theme.muted }]}>
             {securityConfig.credentialType === 'pattern'
@@ -1971,6 +2041,58 @@ export default function App() {
     );
   }
 
+  if (mediaTarget?.type === 'image') {
+    return (
+      <ImageViewer
+        item={mediaTarget.item}
+        items={mediaTarget.items}
+        theme={theme}
+        onClose={() => setMediaTarget(null)}
+        onShare={() => void shareFile(mediaTarget.item, `Share ${mediaTarget.item.name}`)}
+        onOpenExternal={() => {
+          setMediaTarget(null);
+          void openFileExternally(mediaTarget.item);
+        }}
+      />
+    );
+  }
+
+  if (mediaTarget?.type === 'video') {
+    return (
+      <VideoPlayerScreen
+        item={mediaTarget.item}
+        theme={theme}
+        onClose={() => setMediaTarget(null)}
+        onShare={() => void shareFile(mediaTarget.item, `Share ${mediaTarget.item.name}`)}
+        onOpenExternal={() => void openFileExternally(mediaTarget.item)}
+      />
+    );
+  }
+
+  if (mediaTarget?.type === 'audio') {
+    return (
+      <AudioPlayerScreen
+        item={mediaTarget.item}
+        theme={theme}
+        onClose={() => setMediaTarget(null)}
+        onShare={() => void shareFile(mediaTarget.item, `Share ${mediaTarget.item.name}`)}
+        onOpenExternal={() => void openFileExternally(mediaTarget.item)}
+      />
+    );
+  }
+
+  if (textDocumentTarget) {
+    return (
+      <TextDocumentViewer
+        item={textDocumentTarget}
+        theme={theme}
+        onClose={() => setTextDocumentTarget(null)}
+        onShare={() => void shareFile(textDocumentTarget, `Share ${textDocumentTarget.name}`)}
+        onOpenExternal={() => void openFileExternally(textDocumentTarget)}
+      />
+    );
+  }
+
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
       <StatusBar barStyle={darkMode ? 'light-content' : 'dark-content'} backgroundColor={theme.background} />
@@ -1982,7 +2104,7 @@ export default function App() {
             </View>
             <View>
               <Text style={[styles.appTitle, { color: theme.text }]}>
-                {activeTab === 'home' ? 'Best' : activeTab === 'browse' ? 'Files' : activeTab === 'trash' ? 'Recycle bin' : activeTab === 'cloud' ? 'Cloud files' : activeTab === 'settings' ? 'Settings' : activeTab === 'categories' ? collectionCategory ? `${CATEGORY_CONFIG.find((item) => item.key === collectionCategory)?.label || 'Collections'} collections` : 'Categories' : 'Recent'}
+                {activeTab === 'home' ? 'Files' : activeTab === 'browse' ? 'Files' : activeTab === 'trash' ? 'Recycle bin' : activeTab === 'cloud' ? 'Cloud files' : activeTab === 'settings' ? 'Settings' : activeTab === 'categories' ? collectionCategory ? `${CATEGORY_CONFIG.find((item) => item.key === collectionCategory)?.label || 'Collections'} collections` : 'Categories' : 'Recent'}
               </Text>
               <Text style={[styles.appSubtitle, { color: theme.muted }]}>
                 {activeTab === 'browse'
@@ -2046,51 +2168,40 @@ export default function App() {
 
         {activeTab === 'home' && (
           <ScrollView contentContainerStyle={styles.contentPad} showsVerticalScrollIndicator={false}>
-            <View style={[styles.heroCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-              <Text style={[styles.cardEyebrow, { color: theme.muted }]}>DEVICE INTERNAL STORAGE</Text>
-              {storageInfo ? (
-                <>
-                  <Text style={[styles.storageUsed, { color: theme.text }]}>{formatBytes(storageInfo.used)} used on device</Text>
-                  <View style={[styles.storageBarContainer, { backgroundColor: theme.cardAlt }]}>
-                    <View
-                      style={[
-                        styles.storageBarFill,
-                        {
-                          width: `${Math.min(100, (storageInfo.used / storageInfo.total) * 100)}%`,
-                          backgroundColor: theme.accent,
-                        },
-                      ]}
-                    />
-                  </View>
-                  <View style={styles.storageDetails}>
-                    <Text style={{ color: theme.muted }}>Free {formatBytes(storageInfo.free)}</Text>
-                    <Text style={{ color: theme.muted }}>Total {formatBytes(storageInfo.total)}</Text>
-                  </View>
-                </>
-              ) : (
-                <Text style={{ color: theme.muted }}>Storage information is unavailable on this device.</Text>
-              )}
-              <Text style={[styles.itemMeta, { color: theme.muted, marginTop: 10 }]}>
-                Includes data used by Android and all apps; this is not Best’s private-folder size.
-              </Text>
-            </View>
-
             <TouchableOpacity
               accessibilityRole="button"
-              onPress={() => setActiveTab('cloud')}
-              style={[styles.cloudPromo, { backgroundColor: theme.surface, borderColor: theme.surface }]}
+              onPress={openAppStorage}
+              style={[styles.homeStorageRow, { backgroundColor: theme.card, borderColor: theme.border }]}
             >
-              <View style={styles.cloudPromoCopy}>
-                <Text style={styles.cloudPromoTitle}>Private cloud storage</Text>
-                <Text style={styles.cloudPromoMeta}>{cloudStatus}</Text>
+              <Text style={[styles.homeStorageIcon, { color: theme.accent, backgroundColor: theme.accentSoft }]}>▱</Text>
+              <View style={styles.listInfo}>
+                <Text style={[styles.itemName, { color: theme.text }]}>Internal storage</Text>
+                <Text style={[styles.itemMeta, { color: theme.muted }]}>
+                  {allLocalFiles.length} file(s){storageInfo ? ` · ${formatBytes(storageInfo.free)} free` : ''}
+                </Text>
               </View>
-              <Text style={styles.cloudPromoAction}>Open</Text>
+              <Text style={{ color: theme.accent, fontSize: 20 }}>›</Text>
             </TouchableOpacity>
 
+            {authorizedFolder ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={openAuthorizedFolder}
+                style={[styles.homeStorageRow, { backgroundColor: theme.card, borderColor: theme.border }]}
+              >
+                <Text style={[styles.homeStorageIcon, { color: theme.accent, backgroundColor: theme.accentSoft }]}>▣</Text>
+                <View style={styles.listInfo}>
+                  <Text style={[styles.itemName, { color: theme.text }]}>Authorized folder</Text>
+                  <Text numberOfLines={1} style={[styles.itemMeta, { color: theme.muted }]}>{authorizedFolder.name}</Text>
+                </View>
+                <Text style={{ color: theme.accent, fontSize: 20 }}>›</Text>
+              </TouchableOpacity>
+            ) : null}
+
             <View style={styles.sectionHeading}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Browse by type</Text>
+              <Text style={[styles.cardTitle, { color: theme.text }]}>Files</Text>
               <TouchableOpacity accessibilityRole="button" onPress={() => { setCollectionCategory(null); setActiveTab('categories'); }}>
-                <Text style={{ color: theme.accent, fontWeight: '600' }}>See all</Text>
+                <Text style={{ color: theme.accent, fontWeight: '600' }}>View all</Text>
               </TouchableOpacity>
             </View>
             <View style={styles.categoryGrid}>
@@ -2116,70 +2227,33 @@ export default function App() {
                 </TouchableOpacity>
               ))}
             </View>
-
-            <View
-              accessible
-              accessibilityLabel={`Total PocketFiles storage usage: ${formatBytes(totalAppFileUsage)} across ${allLocalFiles.length} files`}
-              style={[styles.fileUsageCard, { backgroundColor: theme.card, borderColor: theme.border }]}
-            >
-              <View style={[styles.fileUsageIcon, { backgroundColor: theme.accentSoft }]}>
-                <Text style={{ fontSize: 21 }}>💾</Text>
-              </View>
-              <View style={styles.listInfo}>
-                <Text style={[styles.itemMeta, { color: theme.muted }]}>TOTAL FILE STORAGE</Text>
-                <Text style={[styles.fileUsageTotal, { color: theme.text }]}>
-                  {formatBytes(totalAppFileUsage)}
-                </Text>
-                <Text style={[styles.itemMeta, { color: theme.muted }]}>
-                  Across {allLocalFiles.length} files in PocketFiles storage
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.sectionHeading}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Recent files</Text>
-              <TouchableOpacity accessibilityRole="button" onPress={() => setActiveTab('recent')}>
-                <Text style={{ color: theme.accent, fontWeight: '600' }}>View</Text>
-              </TouchableOpacity>
-            </View>
             <View style={[styles.sectionCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-              {recentFiles.length ? (
-                recentFiles.map((file) => (
-                  <TouchableOpacity key={file.uri} onPress={() => canPreviewImage(file) ? previewImage(file) : handleOpenFile(file)} style={styles.recentItem}>
-                    <Text style={[styles.recentMark, { color: theme.accent, backgroundColor: theme.accentSoft }]}>{fileIconForItem(file)}</Text>
-                    <View style={styles.listInfo}>
-                      <Text style={[styles.itemName, { color: theme.text }]}>{file.name}</Text>
-                      <Text style={[styles.itemMeta, { color: theme.muted }]}>{formatDate(file.modifiedAt)}</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))
-              ) : (
-                <Text style={{ color: theme.muted }}>No recent files yet.</Text>
+              <View style={styles.sectionHeading}>
+                <Text style={[styles.cardTitle, { color: theme.text }]}>Recent</Text>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setActiveTab('recent')}>
+                  <Text style={{ color: theme.accent, fontWeight: '600' }}>View all</Text>
+                </TouchableOpacity>
+              </View>
+              {visibleRecentFiles.length ? visibleRecentFiles.slice(0, 5).map((file) => (
+                <TouchableOpacity
+                  key={file.id}
+                  accessibilityRole="button"
+                  onPress={() => (canPreviewImage(file) ? previewImage(file) : handleOpenFile(file))}
+                  style={[styles.recentItem, { borderBottomColor: theme.border }]}
+                >
+                  <Text style={[styles.recentMark, { color: theme.accent, backgroundColor: theme.accentSoft }]}>
+                    {fileIconForItem(file)}
+                  </Text>
+                  <View style={styles.listInfo}>
+                    <Text numberOfLines={1} style={[styles.itemName, { color: theme.text }]}>{file.name}</Text>
+                    <Text style={[styles.itemMeta, { color: theme.muted }]}>
+                      {formatDate(file.modifiedAt)} · {formatBytes(file.size)}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              )) : (
+                <Text style={[styles.emptyLabel, { color: theme.muted }]}>No recent files.</Text>
               )}
-            </View>
-
-            <View style={[styles.sectionCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Quick access</Text>
-              <View style={styles.quickActions}>
-                <TouchableOpacity style={[styles.quickButton, { backgroundColor: theme.accentSoft }]} onPress={() => { openAppStorage(); setActiveTab('browse'); }}>
-                  <Text style={{ color: theme.accent }}>App storage</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.quickButton, { backgroundColor: theme.cardAlt }]} onPress={() => setActiveTab('categories')}>
-                  <Text style={{ color: theme.text }}>Categories</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.quickButton, { backgroundColor: theme.cardAlt }]} onPress={() => setActiveTab('recent')}>
-                  <Text style={{ color: theme.text }}>Recent</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.quickButton, { backgroundColor: theme.cardAlt }]} onPress={openRecycleBin}>
-                  <Text style={{ color: theme.text }}>Recycle bin</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.quickButton, { backgroundColor: theme.cardAlt }]} onPress={importDocuments}>
-                  <Text style={{ color: theme.text }}>Import file</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.quickButton, { backgroundColor: theme.cardAlt }]} onPress={selectAuthorizedFolder}>
-                  <Text style={{ color: theme.text }}>Choose authorized folder</Text>
-                </TouchableOpacity>
-              </View>
             </View>
           </ScrollView>
         )}
@@ -2222,10 +2296,37 @@ export default function App() {
               </ScrollView>
             </View>
 
+            {clipboardItems.length ? (
+              <View style={[styles.selectionBar, { backgroundColor: theme.cardAlt, borderColor: theme.border }]}>
+                <Text style={[styles.selectionText, { color: theme.text }]}>
+                  {clipboardItems.length} item(s) {clipboardMode === 'move' ? 'cut' : 'copied'}
+                </Text>
+                <View style={styles.selectionActions}>
+                  {activeStorage === 'app' ? (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      disabled={fileOperationBusy}
+                      onPress={pasteClipboardItems}
+                      style={[styles.quickButton, { backgroundColor: theme.accentSoft }]}
+                    >
+                      <Text style={{ color: theme.accent }}>{fileOperationBusy ? 'Working…' : 'Paste'}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    onPress={() => { setClipboardItems([]); setClipboardMode(null); }}
+                    style={[styles.quickButton, { backgroundColor: theme.card }]}
+                  >
+                    <Text style={{ color: theme.text }}>Clear</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
+
             <Text style={[styles.itemMeta, { color: theme.muted, marginBottom: 8 }]}>
               {activeStorage === 'authorized'
                 ? `Authorized folder: ${authorizedFolder?.name || 'Selected folder'} · Provider operations may vary`
-                : 'Best private storage · managed by the app'}
+                : 'Files private storage · managed by the app'}
             </Text>
             {categoryFilter ? (
               <View style={[styles.filterNotice, { backgroundColor: theme.accentSoft }]}>
@@ -2289,6 +2390,33 @@ export default function App() {
                       </TouchableOpacity>
                     ) : null
                   )}
+                  {selectedCurrentEntries.length === 1 ? (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      style={[styles.quickButton, { backgroundColor: theme.cardAlt }]}
+                      onPress={() => openItemDetails(selectedCurrentEntries[0])}
+                    >
+                      <Text style={{ color: theme.text }}>Details</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    disabled={fileOperationBusy}
+                    style={[styles.quickButton, { backgroundColor: theme.accentSoft, opacity: fileOperationBusy ? 0.6 : 1 }]}
+                    onPress={copySelectedItems}
+                  >
+                    <Text style={{ color: theme.accent }}>{fileOperationBusy ? 'Working…' : 'Copy'}</Text>
+                  </TouchableOpacity>
+                  {activeStorage === 'app' ? (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      disabled={fileOperationBusy}
+                      style={[styles.quickButton, { backgroundColor: theme.accentSoft, opacity: fileOperationBusy ? 0.6 : 1 }]}
+                      onPress={moveSelectedItems}
+                    >
+                      <Text style={{ color: theme.accent }}>Move</Text>
+                    </TouchableOpacity>
+                  ) : null}
                   <TouchableOpacity accessibilityRole="button" style={[styles.quickButton, { backgroundColor: theme.accentSoft }]} onPress={shareSelectedFiles}>
                     <Text style={{ color: theme.accent }}>Share</Text>
                   </TouchableOpacity>
@@ -2428,7 +2556,14 @@ export default function App() {
               ) : null}
               {visibleTrashEntries.length ? (
                 visibleTrashEntries.map((entry) => (
-                  <View key={entry.id} style={[styles.trashRow, { borderColor: theme.border, backgroundColor: selectedTrashIds.includes(entry.id) ? theme.accentSoft : theme.cardAlt }]}>
+                  <TouchableOpacity
+                    key={entry.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${entry.name}${selectedTrashIds.includes(entry.id) ? ', selected' : ''}`}
+                    accessibilityState={{ selected: selectedTrashIds.includes(entry.id) }}
+                    onPress={() => toggleTrashSelection(entry.id)}
+                    style={[styles.trashRow, { borderColor: theme.border, backgroundColor: selectedTrashIds.includes(entry.id) ? theme.accentSoft : theme.cardAlt }]}
+                  >
                     <View style={styles.listInfo}>
                       <Text style={[styles.itemName, { color: theme.text }]}>{entry.name}</Text>
                       <Text style={[styles.itemMeta, { color: theme.muted }]}>
@@ -2436,24 +2571,7 @@ export default function App() {
                       </Text>
                       <Text numberOfLines={1} style={[styles.itemMeta, { color: theme.muted }]}>Original location: {entry.originalUri}</Text>
                     </View>
-                    <View style={styles.selectionActions}>
-                      <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityLabel={`Restore ${entry.name}`}
-                        disabled={entry.state === 'missing'}
-                        onPress={() => restoreTrashEntry(entry)}
-                        style={[styles.quickButton, { backgroundColor: theme.accentSoft, opacity: entry.state === 'missing' ? 0.5 : 1 }]}
-                      >
-                        <Text style={{ color: theme.accent }}>Restore</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity accessibilityRole="button" onPress={() => handleDelete({ ...entry, isTrashEntry: true })} style={[styles.quickButton, { backgroundColor: theme.dangerSoft }]}>
-                        <Text style={{ color: theme.danger }}>Delete</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity accessibilityRole="button" onPress={() => toggleTrashSelection(entry.id)} style={[styles.quickButton, { backgroundColor: theme.card }]}>
-                        <Text style={{ color: theme.text }}>{selectedTrashIds.includes(entry.id) ? 'Selected' : 'Select'}</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
+                  </TouchableOpacity>
                 ))
               ) : (
                 <View style={styles.emptyState}>
@@ -2611,10 +2729,10 @@ export default function App() {
             ) : (
               <>
                 <Text style={[styles.bodyCopy, { color: theme.muted }]}>
-                  Browse supported file types across Best’s private files and organize images, videos, and documents into collections.
+                  Browse supported file types across Files’s private files and organize images, videos, and documents into collections.
                 </Text>
                 <Text style={[styles.itemMeta, { color: theme.muted, marginBottom: 12 }]}>
-                  Downloads identifies temporary download-file extensions only; Best cannot infer a file’s original device Downloads folder.
+                  Downloads identifies temporary download-file extensions only; Files cannot infer a file’s original device Downloads folder.
                 </Text>
                 <View style={styles.categoryGrid}>
                   {visibleCategories.map((category) => {
@@ -2653,7 +2771,7 @@ export default function App() {
           <ScrollView contentContainerStyle={styles.contentPad}>
             <View style={[styles.sectionCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
               <Text style={[styles.cardTitle, { color: theme.text }]}>Recently modified files</Text>
-              <Text style={[styles.bodyCopy, { color: theme.muted }]}>Recent Best-managed files from all app folders, ordered by their available modification time.</Text>
+              <Text style={[styles.bodyCopy, { color: theme.muted }]}>Recent Files-managed files from all app folders, ordered by their available modification time.</Text>
               {visibleRecentFiles.length ? (
                 visibleRecentFiles.map((file) => (
                   <TouchableOpacity key={file.id} accessibilityRole="button" onPress={() => canPreviewImage(file) ? previewImage(file) : handleOpenFile(file)} style={[styles.recentItem, { borderBottomColor: theme.border }]}>
@@ -2689,7 +2807,7 @@ export default function App() {
               <Text style={[styles.cardTitle, { color: theme.text }]}>App lock</Text>
               <Text style={[styles.bodyCopy, { color: theme.muted }]}>
                 {securityConfig.enabled
-                  ? 'PocketFiles locks on launch and whenever it returns from the background. Choose a password, pattern, or device biometric to unlock.'
+                  ? 'Files locks on launch and whenever it returns from the background. Choose a password, pattern, or device biometric to unlock.'
                   : 'Set a password or pattern, and optionally enable fingerprint or another device biometric.'}
               </Text>
               {SECURITY_CREDENTIAL_OPTIONS.map((option) => {
@@ -2765,7 +2883,7 @@ export default function App() {
               )}
               {Platform.OS !== 'web' && securityConfig.biometricEnabled && (
                 <Text style={[styles.itemMeta, styles.securityNote, { color: theme.muted }]}>
-                  The device may offer its own screen-lock method as a system fallback. PocketFiles does not save your device credential.
+                  The device may offer its own screen-lock method as a system fallback. Files does not save your device credential.
                 </Text>
               )}
               {Platform.OS === 'web' && (
@@ -2788,10 +2906,10 @@ export default function App() {
                 <>
                   <Text style={[styles.bodyCopy, { color: theme.muted }]}>Device internal storage · {formatBytes(storageInfo.used)} used of {formatBytes(storageInfo.total)}</Text>
                   <Text style={[styles.bodyCopy, { color: theme.muted }]}>{formatBytes(storageInfo.free)} available</Text>
-                  <Text style={[styles.bodyCopy, { color: theme.muted }]}>This is the internal data partition shared by Android and all apps, not Best’s private app-folder usage.</Text>
+                  <Text style={[styles.bodyCopy, { color: theme.muted }]}>This is the internal data partition shared by Android and all apps, not Files’s private app-folder usage.</Text>
                 </>
               ) : <Text style={[styles.bodyCopy, { color: theme.muted }]}>Device internal storage information is unavailable.</Text>}
-              <Text style={[styles.bodyCopy, { color: theme.muted }]}>Best-managed files are stored in the app’s private directory. Authorized folders remain under the Android provider’s control.</Text>
+              <Text style={[styles.bodyCopy, { color: theme.muted }]}>Files-managed files are stored in the app’s private directory. Authorized folders remain under the Android provider’s control.</Text>
             </View>
             <TouchableOpacity accessibilityRole="button" onPress={() => setActiveTab('cloud')} style={[styles.sectionCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
               <Text style={[styles.cardTitle, { color: theme.text }]}>Cloud connection</Text>
@@ -2804,7 +2922,7 @@ export default function App() {
                 Files remain local unless you explicitly upload them. Optional cloud files are stored in a private Supabase bucket and scoped to this app’s anonymous cloud session. The app lock does not encrypt stored files.
               </Text>
               <View style={styles.infoBlock}>
-                <Text style={{ color: theme.muted }}>Best · version 1.0.0</Text>
+                <Text style={{ color: theme.muted }}>Files · version 1.0.0</Text>
                 <Text style={{ color: theme.muted }}>Android package · com.pocketfiles.app</Text>
                 <Text style={{ color: theme.muted }}>Cloud file access · manual operations only</Text>
               </View>
@@ -2882,7 +3000,7 @@ export default function App() {
                   resizeMode="contain"
                   accessibilityLabel={`Preview of ${imagePreview.name}`}
                   style={styles.previewImage}
-                  onError={() => setImagePreviewError('Best could not render this image preview. You can still try opening it with another app.')}
+                  onError={() => setImagePreviewError('Files could not render this image preview. You can still try opening it with another app.')}
                 />
               )}
               <View style={styles.modalActions}>
@@ -2899,6 +3017,34 @@ export default function App() {
                   <Text style={styles.primaryButtonText}>Open with app</Text>
                 </TouchableOpacity>
               </View>
+            </View>
+          </View>
+        )}
+
+        {detailsTarget && (
+          <View style={styles.modalOverlay}>
+            <View style={[styles.modalBox, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <Text style={[styles.cardTitle, { color: theme.text }]}>File details</Text>
+              <View style={styles.infoBlock}>
+                <Text style={[styles.itemName, { color: theme.text }]}>{detailsTarget.name}</Text>
+                <Text style={[styles.bodyCopy, { color: theme.muted }]}>Type: {detailsTarget.type}</Text>
+                <Text style={[styles.bodyCopy, { color: theme.muted }]}>
+                  Size: {detailsTarget.size === null ? 'Directory' : formatBytes(detailsTarget.size)}
+                </Text>
+                <Text style={[styles.bodyCopy, { color: theme.muted }]}>
+                  Modified: {detailsTarget.modifiedAt ? formatDate(detailsTarget.modifiedAt) : 'Unknown'}
+                </Text>
+                <Text selectable numberOfLines={4} style={[styles.itemMeta, { color: theme.muted }]}>
+                  Location: {detailsTarget.location}
+                </Text>
+              </View>
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[styles.primaryButton, { backgroundColor: theme.accent }]}
+                onPress={() => setDetailsTarget(null)}
+              >
+                <Text style={styles.primaryButtonText}>Close</Text>
+              </TouchableOpacity>
             </View>
           </View>
         )}
@@ -3202,6 +3348,26 @@ const styles = StyleSheet.create({
   clearSearch: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 8 },
   contentPad: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 118 },
   browseScreen: { flex: 1 },
+  homeStorageRow: {
+    minHeight: 72,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  homeStorageIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    overflow: 'hidden',
+    marginRight: 12,
+    fontSize: 24,
+    fontWeight: '800',
+  },
   heroCard: {
     borderWidth: 1,
     borderRadius: 23,
@@ -3215,7 +3381,6 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 17, fontWeight: '800', marginBottom: 10, letterSpacing: -0.25 },
   cardEyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.4, marginBottom: 7 },
-  storageUsed: { fontSize: 27, fontWeight: '800', marginBottom: 13, letterSpacing: -0.7 },
   storageBarContainer: {
     height: 9,
     borderRadius: 999,

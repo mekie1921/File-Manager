@@ -3,10 +3,14 @@ import test from 'node:test';
 import { openAndroidFile } from './androidFileOpening.js';
 import {
   appDirectoryBreadcrumbs,
+  copyLocalItem,
   createLocalFolder,
+  formatLocalFileDetails,
   importLocalFile,
   listLocalFilesRecursively,
   matchesSearch,
+  moveLocalItem,
+  nextAvailableName,
   openWithCompatibleApp,
   parentDirectoryUri,
   renameLocalItem,
@@ -21,6 +25,21 @@ function createFileSystem() {
   return {
     files,
     directories,
+    async deleteAsync(uri) {
+      if (files.has(uri)) {
+        files.delete(uri);
+        return;
+      }
+      if (directories.has(uri) || directories.has(`${uri}/`)) {
+        const prefix = uri.endsWith('/') ? uri : `${uri}/`;
+        for (const directory of [...directories]) {
+          if (directory === prefix || directory.startsWith(prefix)) directories.delete(directory);
+        }
+        for (const file of [...files.keys()]) {
+          if (file.startsWith(prefix)) files.delete(file);
+        }
+      }
+    },
     async getInfoAsync(uri) {
       return { exists: files.has(uri) || directories.has(uri) || directories.has(`${uri}/`), isDirectory: directories.has(uri) || directories.has(`${uri}/`), size: files.get(uri)?.length || 0 };
     },
@@ -126,6 +145,119 @@ test('create, import, and rename reject invalid names and existing destinations'
     /already exists/
   );
   assert.equal(fs.files.get(`${root}existing.txt`), 'existing');
+});
+
+test('copies files and folders safely and generates duplicate names', async () => {
+  const fs = createFileSystem();
+  const root = 'file:///documents/PocketFiles/';
+  fs.files.set(`${root}report.txt`, 'report');
+  fs.files.set(`${root}existing.txt`, 'existing');
+  fs.directories.add(`${root}Project/`);
+  fs.files.set(`${root}Project/a.txt`, 'a');
+
+  assert.equal(nextAvailableName('report.txt', [{ name: 'report.txt' }]), 'report (1).txt');
+  const copiedFile = await copyLocalItem(
+    fs,
+    { uri: `${root}report.txt`, name: 'report.txt', isDirectory: false },
+    root,
+    [{ name: 'report.txt' }]
+  );
+  assert.equal(copiedFile, `${root}report (1).txt`);
+  assert.equal(fs.files.get(copiedFile), 'report');
+
+  const copiedFolder = await copyLocalItem(
+    fs,
+    { uri: `${root}Project/`, name: 'Project', isDirectory: true },
+    root,
+    [{ name: 'Project' }]
+  );
+  assert.equal(copiedFolder, `${root}Project (1)`);
+  assert.equal(fs.files.get(`${root}Project (1)/a.txt`), 'a');
+});
+
+test('rejects copying or moving a folder into itself or a descendant', async () => {
+  const fs = createFileSystem();
+  const root = 'file:///documents/PocketFiles/';
+  const folder = `${root}Project/`;
+  fs.directories.add(folder);
+  fs.directories.add(`${folder}nested/`);
+
+  await assert.rejects(
+    copyLocalItem(
+      fs,
+      { uri: folder, name: 'Project', isDirectory: true },
+      folder,
+      []
+    ),
+    /cannot be copied or moved into itself/
+  );
+
+  await assert.rejects(
+    moveLocalItem(
+      fs,
+      { uri: folder, name: 'Project', isDirectory: true },
+      `${folder}nested/`,
+      []
+    ),
+    /cannot be copied or moved into itself/
+  );
+});
+
+test('moves only delete the source after the destination copy is verified', async () => {
+  const fs = createFileSystem();
+  const root = 'file:///documents/PocketFiles/';
+  const destination = `${root}Archive/`;
+  fs.directories.add(destination);
+  fs.files.set(`${root}move.txt`, 'move me');
+
+  const moved = await moveLocalItem(
+    fs,
+    { uri: `${root}move.txt`, name: 'move.txt', isDirectory: false },
+    destination,
+    []
+  );
+  assert.equal(moved, `${destination}move.txt`);
+  assert.equal(fs.files.get(moved), 'move me');
+  assert.equal(fs.files.has(`${root}move.txt`), false);
+
+  fs.files.set(`${root}copy-failure.txt`, 'keep source');
+  fs.copyAsync = async () => {
+    throw new Error('copy failed');
+  };
+  await assert.rejects(
+    moveLocalItem(
+      fs,
+      { uri: `${root}copy-failure.txt`, name: 'copy-failure.txt', isDirectory: false },
+      destination,
+      []
+    ),
+    /copy failed/
+  );
+  assert.equal(fs.files.get(`${root}copy-failure.txt`), 'keep source');
+});
+
+test('provides file details without exposing unsupported folder size', () => {
+  assert.deepEqual(
+    formatLocalFileDetails({
+      name: 'photo.JPG',
+      uri: 'file:///documents/PocketFiles/photo.JPG',
+      size: 2048,
+      modifiedAt: 1234,
+      isDirectory: false,
+    }),
+    {
+      name: 'photo.JPG',
+      type: 'JPG',
+      size: 2048,
+      location: 'file:///documents/PocketFiles/photo.JPG',
+      modifiedAt: 1234,
+    }
+  );
+  assert.equal(
+    formatLocalFileDetails({ name: 'Folder', uri: 'file:///Folder/', isDirectory: true }).size,
+    null
+  );
+  assert.throws(() => formatLocalFileDetails(null), /unavailable/);
 });
 
 test('sorting preserves the input list while sorting by name, size, date, or type', () => {

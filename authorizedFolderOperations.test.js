@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   copyFileIntoAuthorizedFolder,
+  copyAuthorizedFile,
+  copyAppFolderToAuthorizedFolder,
   createAuthorizedFolder,
   deleteAuthorizedItem,
   listAuthorizedDirectory,
@@ -138,6 +140,70 @@ test('copies a picked file into the authorized folder and refuses a name conflic
     ),
     /already exists/
   );
+});
+
+test('copies an authorized file with a safe duplicate name', async () => {
+  const destinationUri = 'content://provider/tree/root/document/root';
+  const source = {
+    uri: 'content://provider/tree/root/document/root%2Freport.txt',
+    name: 'report.txt',
+  };
+  const result = await copyAuthorizedFile(
+    MockFile,
+    MockDirectory,
+    source,
+    destinationUri,
+    [{ name: 'report.txt' }]
+  );
+  assert.equal(result.name, 'report (1).txt');
+  assert.deepEqual(MockFile.lastCopy, {
+    source: source.uri,
+    destination: `${destinationUri}/report (1).txt`,
+  });
+});
+
+test('copies an app-managed folder recursively into an authorized folder', async () => {
+  const files = new Map([
+    ['file:///documents/PocketFiles/Project/a.txt', 'a'],
+  ]);
+  const directories = new Set([
+    'file:///documents/PocketFiles/Project/',
+    'file:///documents/PocketFiles/Project/Sub/',
+  ]);
+  files.set('file:///documents/PocketFiles/Project/Sub/b.txt', 'b');
+  const fs = {
+    async getInfoAsync(uri) {
+      return {
+        exists: files.has(uri) || directories.has(uri) || directories.has(`${uri}/`),
+        isDirectory: directories.has(uri) || directories.has(`${uri}/`),
+      };
+    },
+    async readDirectoryAsync(uri) {
+      const prefix = uri.endsWith('/') ? uri : `${uri}/`;
+      const names = new Set();
+      for (const path of [...files.keys(), ...directories]) {
+        if (!path.startsWith(prefix) || path === prefix) continue;
+        names.add(path.slice(prefix.length).split('/')[0]);
+      }
+      return [...names];
+    },
+  };
+  const saf = mockStorageAccessFramework();
+  saf.makeDirectoryAsync = async (parentUri, name) =>
+    `${parentUri}/created/${name}`;
+
+  const result = await copyAppFolderToAuthorizedFolder(
+    fs,
+    MockFile,
+    MockDirectory,
+    saf,
+    'file:///documents/PocketFiles/Project/',
+    'content://provider/tree/root',
+    []
+  );
+  assert.equal(result.name, 'Project');
+  assert.equal(result.uri, 'content://provider/tree/root/created/Project');
+  assert.ok(saf.created.length === 0);
 });
 
 test('limits external breadcrumbs to the selected ancestor', () => {
