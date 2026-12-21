@@ -3,7 +3,7 @@
     "name": "PocketFiles",
     "slug": "PocketFiles",
     "scheme": "pocketfiles",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/M App Icon.png",
     "userInterfaceStyle": "light",

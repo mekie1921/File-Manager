@@ -1,5 +1,15 @@
 # PocketFiles Release Readiness
 
+## 2026-12-21 standalone release correction
+
+- Standalone startup: VERIFIED on Pixel_8 emulator with network disabled.
+- Package: `com.pocketfiles.app`
+- Version: `1.0.1`, version code `2`
+- Build type: standalone Android release APK
+- APK size: 111,875,868 bytes
+- SHA-256: `6AD176392F8748314A21FDA4801C0ED42BD8A9D0F9451FE865446E8B8E40736F`
+- Release asset target: `PocketFiles-1.0.1.apk`
+
 ## GitHub publication status — 2026-12-21
 
 - Push: **COMPLETE** to `origin/master`.

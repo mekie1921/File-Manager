@@ -1,5 +1,16 @@
 # PocketFiles Test Report
 
+## 2026-12-21 standalone startup fix
+
+- Root cause: the previously distributed APK was a debug/development artifact with no embedded `assets/index.android.bundle`; it attempted to load JavaScript from Metro.
+- Fix: release builds now execute Expo's `export:embed`, version bumped to `1.0.1` / code `2`, and the APK is built as an Android `release` variant.
+- Automated checks: `npm run test` passed 123/123; `npm run check` passed; `npx expo-doctor` passed 21/21.
+- Bundle verification: APK contains `assets/index.android.bundle`, Hermes libraries, and packaged assets.
+- Device verification: installed and launched on Pixel_8 emulator API 37 with emulator Wi-Fi and cellular disabled.
+- Startup evidence: logcat reported `ReactNativeJS: Running "main"`; no `Unable to load script` or fatal PocketFiles exception was found.
+- APK: `PocketFiles-1.0.1.apk`, 111,875,868 bytes.
+- SHA-256: `6AD176392F8748314A21FDA4801C0ED42BD8A9D0F9451FE865446E8B8E40736F`
+
 ## GitHub release verification — 2026-12-21
 
 - Branch: `master`

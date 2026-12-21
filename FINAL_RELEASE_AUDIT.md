@@ -1,5 +1,16 @@
 # Best Android — Final Release Audit
 
+## 2026-12-21 standalone startup correction
+
+- Root cause: debug/development APK did not contain an embedded JavaScript bundle and depended on Metro.
+- Fix: Android `release` variant bundles Expo JS and assets, app version is `1.0.1`, version code is `2`, and the release APK is signed with a dedicated release keystore locally.
+- Automated verification: 123/123 tests passed, lint passed, and Expo Doctor passed 21/21.
+- Bundle verification: `assets/index.android.bundle` and Hermes libraries are present.
+- Installed launch verification: Passed on Pixel_8 emulator with Wi-Fi and cellular disabled; logcat showed `ReactNativeJS: Running "main"` and no fatal startup error.
+- APK: `PocketFiles-1.0.1.apk`
+- APK size: 111,875,868 bytes
+- SHA-256: `6AD176392F8748314A21FDA4801C0ED42BD8A9D0F9451FE865446E8B8E40736F`
+
 ## GitHub publication addendum — 2026-12-21
 
 - `origin/master` latest commit: `f90af6df36b62fc0233694a403462dce46d95ee5`
