@@ -9,6 +9,8 @@
 - APK size: 111,875,868 bytes
 - SHA-256: `6AD176392F8748314A21FDA4801C0ED42BD8A9D0F9451FE865446E8B8E40736F`
 - Release asset target: `PocketFiles-1.0.1.apk`
+- Release: https://github.com/mekie1921/File-Manager/releases/tag/v1.0.1-test
+- Direct APK: https://github.com/mekie1921/File-Manager/releases/download/v1.0.1-test/PocketFiles-1.0.1.apk
 
 ## GitHub publication status — 2026-12-21
 

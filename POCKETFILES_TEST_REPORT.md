@@ -10,6 +10,8 @@
 - Startup evidence: logcat reported `ReactNativeJS: Running "main"`; no `Unable to load script` or fatal PocketFiles exception was found.
 - APK: `PocketFiles-1.0.1.apk`, 111,875,868 bytes.
 - SHA-256: `6AD176392F8748314A21FDA4801C0ED42BD8A9D0F9451FE865446E8B8E40736F`
+- Release: https://github.com/mekie1921/File-Manager/releases/tag/v1.0.1-test
+- Direct APK: https://github.com/mekie1921/File-Manager/releases/download/v1.0.1-test/PocketFiles-1.0.1.apk
 
 ## GitHub release verification — 2026-12-21
 
